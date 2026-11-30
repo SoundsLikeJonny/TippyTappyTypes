@@ -151,20 +151,19 @@ class TippyTappyTypesApp(QObject):
     def _show_typing_overlay(self) -> None:
         """Show or create typing overlay."""
         if self.overlay is None:
-            user_email: Optional[str] = self.auth.user_email
-            self.overlay = TypingOverlay(
-                self.config, self.database, user_email
-            )
-            self.overlay.test_completed.connect(
-                self._handle_test_completed
-            )
-            self.overlay.personal_best.connect(
-                self._handle_personal_best
-            )
-
+            self._create_overlay()
         self.overlay.show()
         self.overlay.activateWindow()
         self.overlay.setFocus()
+
+    def _create_overlay(self) -> None:
+        """Build the overlay and connect its signals."""
+        user_email: Optional[str] = self.auth.user_email
+        self.overlay = TypingOverlay(self.config, self.database, user_email)
+        self.overlay.test_completed.connect(self._handle_test_completed)
+        self.overlay.personal_best.connect(self._handle_personal_best)
+        self.overlay.settings_requested.connect(self._show_settings)
+        self.overlay.quit_requested.connect(self._quit_app)
     
     def _toggle_typing_overlay(self) -> None:
         """Show or hide the typing overlay from the tray menu.

@@ -12,13 +12,16 @@ Entries are grouped under `### Added`, `### Changed`, `### Deprecated`, `### Rem
 
 ### Added
 
+- Right-click context menu on the character: New Test, Toggle Typing Window, Settings, Quit. The
+  last two are relayed to the tray owner through new `settings_requested` and `quit_requested`
+  signals on the overlay, so the character never reaches into `src/main.py` itself.
 - Companion character window: a second frameless always-on-top window holding only the tinted
-  animation frame, placed immediately left of the typing overlay and matching its height so the two
-  touch with no gap and read as one strip. The character itself is drawn at three quarters of that
-  height, centred, with the window width following its aspect ratio, so it sits inside the strip
-  with breathing room rather than filling it edge to edge. Clicking it hides the overlay; clicking
-  again shows it, re-aligned to the character's right edge. It follows the overlay when the overlay
-  is dragged or resized, and it stays visible while the overlay is hidden.
+  animation frame, sitting flush over the overlay's left gutter at the overlay's height so the two
+  read as one strip. The overlay reserves that gutter as a left margin and widens itself by the
+  character's width, so every display label starts to the right of the character. The character is
+  drawn at 40% of that height, centred, with the window width following its aspect ratio. Clicking
+  it hides the overlay; clicking again shows it. It follows the overlay when the overlay is dragged
+  or resized, and it stays visible while the overlay is hidden.
 - "Toggle Typing Window" in the tray menu, so the overlay can be shown or hidden when the character
   window cannot be clicked. It recreates the overlay if it does not exist.
 - System notification on a new personal best, on by default, shown through the tray icon with the
@@ -46,6 +49,13 @@ Entries are grouped under `### Added`, `### Changed`, `### Deprecated`, `### Rem
 
 ### Changed
 
+- The character now sits inside the overlay window instead of beside it. The overlay reserves the
+  character's width as a left gutter and widens itself by that amount, so the character covers the
+  gutter and the text starts to its right. The gutter is twice the character's drawn width, so
+  there is clear space between them, and the character window is owned by the overlay so Windows
+  always draws it on top instead of behind the overlay. The gutter is recomputed on every resize, because
+  the character's width follows the overlay height: sizing it once from the configured height left a
+  6 px seam at the default 40 px overlay (20 px gutter against a 14 px character).
 - `AGENTS.md` section 8 now requires a `CHANGELOG.md` entry in the same PR as any user-visible
   change, and section 11 records the state of the repository at the time of writing.
 - Results no longer cycle between the text and the graph on a 3-second timer. `Space` toggles
