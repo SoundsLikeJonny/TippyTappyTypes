@@ -10,6 +10,8 @@ Entries are grouped under `### Added`, `### Changed`, `### Deprecated`, `### Rem
 
 ## [Unreleased]
 
+## [0.1.0-beta.31] - 2026-11-30
+
 ### Added
 
 - Right-click context menu on the character: New Test, Toggle Typing Window, Settings, Quit. The
@@ -257,7 +259,8 @@ Entries are grouped under `### Added`, `### Changed`, `### Deprecated`, `### Rem
 
 - Average WPM and accuracy display.
 
-[Unreleased]: https://github.com/SoundsLikeJonny/TippyTappyTypes/compare/v0.1.0-beta.25...HEAD
+[Unreleased]: https://github.com/SoundsLikeJonny/TippyTappyTypes/compare/v0.1.0-beta.31...HEAD
+[0.1.0-beta.31]: https://github.com/SoundsLikeJonny/TippyTappyTypes/compare/v0.1.0-beta.25...v0.1.0-beta.31
 [0.1.0-beta.25]: https://github.com/SoundsLikeJonny/TippyTappyTypes/compare/v0.1.0-beta.24...v0.1.0-beta.25
 [0.1.0-beta.24]: https://github.com/SoundsLikeJonny/TippyTappyTypes/compare/v0.1.0-beta.21...v0.1.0-beta.24
 [0.1.0-beta.21]: https://github.com/SoundsLikeJonny/TippyTappyTypes/compare/v0.1.0-beta.20...v0.1.0-beta.21
