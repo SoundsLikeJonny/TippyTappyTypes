@@ -124,18 +124,32 @@ main.py
   `_compute_content_rect()` takes the union of the non-transparent bounds across all four frames and
   `_render()` crops to it. Cropping first is what lets the character fill the window: scaling the
   raw frame would leave it floating small inside a tall box. The union (not per-frame bounds) keeps
-  the animation from jittering. The window height is set to the overlay's height in `align_to()`,
-  the width follows the cropped aspect ratio via `_scaled_width()`, and `paintEvent` scales the
-  pixmap to `CHARACTER_SCALE` (0.75) of the height with `SmoothPixmapTransform`, centred both ways.
-  Change that constant to resize the character without touching the window height. The idle bob is a
-  1 px vertical nudge in `paintEvent`, not a taller canvas. It is deliberately **not** a child of the
-  overlay: it must stay on screen while the overlay is hidden. `align_to()` puts its right edge on
-  the overlay's left edge and its top on the overlay's top, and `overlay_position()` is the inverse
-  used when the overlay is re-shown. `moveEvent` and `resizeEvent` on the overlay re-align it, so
-  dragging or resizing keeps the two touching. A click (press and release within 4 px) emits
-  `clicked`, which the overlay turns into `hide()` or `_show_aligned()`; a drag does not toggle. The
-  tray menu's "Toggle Typing Window" calls the public `toggle_visibility()` as a fallback for when
-  the character cannot be clicked, and recreates the overlay if it does not exist.
+  the animation from jittering. `paintEvent` scales the pixmap to `CHARACTER_SCALE` (0.4) of the
+  height with `SmoothPixmapTransform`, centred both ways; change that constant to resize the
+  character without touching the window height. The idle bob is a 1 px vertical nudge in
+  `paintEvent`, not a taller canvas.
+- **The character sits inside the overlay.** It is still a separate top-level window, because a
+  child widget cannot stay on screen while its parent is hidden, but it is positioned flush over the
+  overlay's left gutter so the two read as one strip. The overlay is passed as its parent, which
+  makes it a Windows owned window: an owned window always stacks above its owner, so the overlay
+  cannot cover it when activated (with no owner it was hidden behind the overlay on real Windows,
+  which offscreen tests cannot show), and Qt does not hide child windows with their parent.
+  `_resize_to_fit()` reserves that gutter with
+  `verticalLayout.setContentsMargins(gutter, 0, 0, 0)` and widens the overlay to
+  `typing_width + gutter`, so every display label starts to the right of the character. The gutter
+  is `CharacterWindow.gutter_width(height)`, the drawn width times `GUTTER_FACTOR` (2.0) so there
+  is clear space between the character and the text, recomputed on every resize rather than once in
+  `_apply_config()`: the height is decided by the visible widgets, and a stale gutter leaves a seam
+  between the character and the text. `align_to()` puts the character at the overlay's top-left with
+  the overlay's height, and `moveEvent`/`resizeEvent` re-align it, so dragging or resizing keeps the
+  two flush. `_show_aligned()` raises the character after showing the overlay so it stays on top.
+  A left click (press and release within 4 px) emits `clicked`, which the overlay turns into
+  `hide()` or `_show_aligned()`; a drag does not toggle. A right click emits
+  `context_menu_requested(QPoint)`, which the overlay turns into `_build_character_menu()`: New
+  Test, Toggle Typing Window, Settings, Quit, the last two relayed to `src/main.py` through the
+  `settings_requested` and `quit_requested` signals. The tray menu's "Toggle Typing Window" calls
+  the public `toggle_visibility()` as a fallback for when the character cannot be clicked, and
+  recreates the overlay if it does not exist.
 - **The character is drawn once.** `label_status` in the overlay no longer receives a pixmap; it
   carries only the transient status text and the quote author. Do not reintroduce the image there,
   and do not hide the label outright or those two uses break.
@@ -215,6 +229,8 @@ main.py
 | `Space` | after a test, toggle between the results text and the WPM graph |
 | `Ctrl+,` | open settings (global event filter) |
 | tray → Toggle Typing Window | show or hide the overlay without clicking the character |
+| left-click the character | show or hide the overlay; the character stays visible |
+| right-click the character | context menu: New Test, Toggle Typing Window, Settings, Quit |
 | drag | move the window (persisted on release); documented as `Alt`+drag, but `ChildEventFilter` currently accepts any press |
 | wheel | cycle the active mode's option (word count / time / quote length) |
 
@@ -503,6 +519,30 @@ As of 2026-11-23:
   round-trip verified across a reload. `QSystemTrayIcon.isSystemTrayAvailable()` and
   `supportsMessages()` both return `True` on the real Windows platform. The settings group was
   rendered and inspected: two new rows, both checked.
+- **Unreleased work on 2026-11-30 (character inside the overlay):** the character now sits on the
+  overlay's left gutter rather than beside it. `_resize_to_fit()` reserves the gutter with
+  `verticalLayout.setContentsMargins(gutter, 0, 0, 0)` and sizes the overlay to
+  `typing_width + gutter`; `align_to()` places the character at the overlay's top-left with the
+  overlay's height. Verified through the real `TippyTappyTypesApp` offscreen at the default 40 px
+  overlay: overlay `(143, 380, 514, 40)`, character `(143, 380, 14, 40)`, gutter 14, so
+  `char.x == ov.x`, `char.y == ov.y`, `char.height == ov.height`, `char.width == gutter` and
+  `ov.width == typing_width + gutter` all hold; `label_text` starts at x=14, at the gutter edge.
+  The same five invariants hold after a move to (300, 200), after a click round-trip, and after
+  opening and closing the about panel (gutter 107 at 314 px tall, back to 14 at 40 px). A left
+  click hides the overlay with the character still visible and shows it again flush; the tray
+  toggle does the same; `close()` closes the character with the overlay. A right click emits
+  `context_menu_requested` once, and `_build_character_menu()` reads
+  `New Test, Toggle Typing Window, Settings, Quit`, with Settings and Quit emitting
+  `settings_requested` and `quit_requested`. `_set_status("Typing")` sets the character active and
+  `"Stopped"` clears it; `advance()` steps the frame; a theme cycle re-tints it. A full test typed
+  in `words`, `time` and `quotes` still completes and `Space` still toggles the graph. After user
+  testing the character was hidden behind the overlay on Windows and the 14 px gutter barely moved
+  the text; the character window is now owned by the overlay and the gutter doubled. Re-verified on
+  the real Windows platform with screen grabs at a 40 px overlay: overlay `(456, 430, 527, 40)`,
+  character `(456, 430, 27, 40)`, gutter 27; the character is drawn on top of the overlay at
+  start, while typing and on the results line, the text and results start clear of it, hiding the
+  overlay leaves the character on screen, and showing it again keeps the character on top. No
+  interactive mouse click and no build were run.
 - **Unreleased work on 2026-11-24 (character scaling):** the character is cropped to its
   non-transparent bounds and drawn at `CHARACTER_SCALE` (0.75) of the window height, with the width
   following the aspect ratio. Verified through the real `TippyTappyTypesApp` offscreen: at a 40 px

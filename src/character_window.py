@@ -14,11 +14,15 @@
 #      You should have received a copy of the GNU General Public License
 #      along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-"""A tiny always-on-top window holding only the animated character.
+"""The animated character that sits on the overlay's left edge.
 
-It sits immediately to the left of the typing overlay, touching it, and stays
-on screen when the overlay is hidden so the user has something to click to
-bring the overlay back.
+It is a separate top-level window rather than a child widget, because it has to
+stay on screen when the overlay is hidden so the user has something to click to
+bring the overlay back. It is positioned flush over the overlay's left gutter,
+so it reads as part of the overlay while the overlay is visible. The overlay is
+passed as its parent, which makes it a Windows *owned* window: owned windows
+always stack above their owner, so the overlay cannot cover it when activated,
+and hiding the owner does not hide it.
 """
 
 import os
@@ -36,6 +40,10 @@ from src.config import Config
 # edge. The window width follows the same fraction.
 CHARACTER_SCALE: float = 0.4
 
+# The gutter is this many times the drawn character's width, so the character
+# is centred with clear space between it and the overlay text.
+GUTTER_FACTOR: float = 2.0
+
 
 class CharacterWindow(QWidget):
     """Frameless window that draws only the character animation.
@@ -46,9 +54,10 @@ class CharacterWindow(QWidget):
     """
 
     clicked: Signal = Signal()
+    context_menu_requested: Signal = Signal(QPoint)
 
-    def __init__(self, config: Config) -> None:
-        super().__init__(None)
+    def __init__(self, config: Config, owner: Optional[QWidget] = None) -> None:
+        super().__init__(owner)
         self.config = config
         self._frames: List[QPixmap] = []
         self._anim_index: int = 0
@@ -232,10 +241,12 @@ class CharacterWindow(QWidget):
     # ------------------------------------------------------------------
 
     def align_to(self, overlay_rect: QRect) -> None:
-        """Match the overlay's height and sit immediately left of it.
+        """Match the overlay's height and sit flush on its left edge.
 
         The character is scaled to the overlay's full height, so the window
-        width follows the frame's aspect ratio at that height.
+        width follows the frame's aspect ratio at that height. The overlay
+        reserves that width as a left gutter, so the character covers it
+        exactly and the two read as one window.
         """
         if overlay_rect.height() > 0:
             target_h = overlay_rect.height()
@@ -244,21 +255,19 @@ class CharacterWindow(QWidget):
             target_w = self._scaled_width(target_h)
             if self.width() != target_w:
                 self.setFixedWidth(target_w)
-        x = overlay_rect.x() - self.width()
-        y = overlay_rect.y()
-        self.move(x, y)
+        self.move(overlay_rect.x(), overlay_rect.y())
+
+    def gutter_width(self, height: int) -> int:
+        """Width the overlay must reserve on its left edge for the character."""
+        return self._scaled_width(height)
 
     def _scaled_width(self, height: int) -> int:
-        """Window width that keeps the character's aspect ratio at `height`."""
+        """Window width at `height`: the drawn character plus clear space either side."""
         rect = getattr(self, "_content_rect", None)
         if rect is None or rect.isEmpty() or height <= 0:
             return self._canvas_size().width()
         draw_h = max(1, round(height * CHARACTER_SCALE))
-        return max(1, round(rect.width() * draw_h / rect.height()))
-
-    def overlay_position(self, overlay_size: QSize) -> QPoint:
-        """Top-left the overlay needs so it touches this window's right edge."""
-        return QPoint(self.x() + self.width(), self.y())
+        return max(1, round(rect.width() * draw_h / rect.height() * GUTTER_FACTOR))
 
     # ------------------------------------------------------------------
     # Input
@@ -267,6 +276,10 @@ class CharacterWindow(QWidget):
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
             self._press_pos = event.position().toPoint()
+            event.accept()
+            return
+        if event.button() == Qt.RightButton:
+            self.context_menu_requested.emit(event.globalPosition().toPoint())
             event.accept()
             return
         super().mousePressEvent(event)

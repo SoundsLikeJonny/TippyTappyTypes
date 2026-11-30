@@ -17,9 +17,12 @@ from typing import Optional, Dict, Any, List, Tuple
 import os
 import time as time_module
 
-from PySide6.QtWidgets import QWidget, QApplication
-from PySide6.QtCore import Qt, QTimer, Signal, QObject, QEvent
-from PySide6.QtGui import QFont, QKeyEvent, QPainter, QIcon, QWheelEvent, QKeySequence, QFontMetricsF, QPixmap, QColor
+from PySide6.QtWidgets import QWidget, QApplication, QMenu
+from PySide6.QtCore import Qt, QTimer, Signal, QObject, QEvent, QPoint
+from PySide6.QtGui import (
+    QFont, QKeyEvent, QPainter, QIcon, QWheelEvent, QKeySequence,
+    QFontMetricsF, QPixmap, QColor, QAction,
+)
 
 from ui.generated.ui_typing_overlay import Ui_TypingOverlay
 from project_info import Info, resource_path
@@ -151,6 +154,8 @@ class TypingOverlay(QWidget):
     test_completed: Signal = Signal(dict)
     personal_best: Signal = Signal(dict)
     update_requested: Signal = Signal()
+    settings_requested: Signal = Signal()
+    quit_requested: Signal = Signal()
 
     def __init__(
         self,
@@ -161,18 +166,18 @@ class TypingOverlay(QWidget):
         super().__init__()
         self._init_ui()
         self._init_state(config, database, user_email)
+        self._create_character()
         self._setup_window()
         self._apply_config()
         self._update_position()
-        self._load_problem_chars()
-        self._load_problem_ngrams()
+        self._load_problem_stats()
         self._start_new_test()
         self._connect_mode_label_clicks()
         self._original_height: int = self.height()
         self._init_timers()
         self._init_about()
         self._resize_to_fit()
-        self._init_character()
+        self._init_character_display()
 
     def _init_ui(self) -> None:
         """Build the generated UI and guarantee the toggleable wrappers exist."""
@@ -270,12 +275,17 @@ class TypingOverlay(QWidget):
         self._update_keys_label()
         self._update_version_label()
 
-    def _init_character(self) -> None:
-        """Create the companion character window and align it."""
-        self.character = CharacterWindow(self.config)
+    def _create_character(self) -> None:
+        """Create the character window so its width can size the overlay gutter."""
+        self.character = CharacterWindow(self.config, self)
         self.character.clicked.connect(self._toggle_visibility)
+        self.character.context_menu_requested.connect(self._show_character_menu)
+
+    def _init_character_display(self) -> None:
+        """Align and show the character once the overlay geometry is final."""
         self.character.align_to(self.geometry())
         self.character.show()
+        self.character.raise_()
 
     def _ensure_widget_wrappers(self) -> None:
         """Guarantee widget_details/widget_about exist after setupUi.
@@ -448,15 +458,22 @@ class TypingOverlay(QWidget):
         return getattr(self.ui, name, None)
 
     def _resize_to_fit(self) -> None:
-        """Resize window height to fit only the currently visible widgets.
+        """Fit the height to the visible widgets and re-size the character gutter.
 
-        The about panel is much taller than the typing area, so when it is
-        visible we let the layout's sizeHint drive the height. When it is
-        hidden we shrink back to the compact typing view.
+        The character's width follows the overlay height, so the gutter has to
+        be recomputed here rather than once in _apply_config: the height is
+        decided by the visible widgets, and a stale gutter would leave a seam
+        between the character and the text.
         """
-        self.setFixedHeight(self._target_height())
+        height = self._target_height()
+        self._set_gutter(self._character_width(height))
+        self.setFixedSize(self._typing_width() + self._gutter, height)
         self._update_display()
         self.update()
+
+    def _typing_width(self) -> int:
+        """Configured width of the typing area, excluding the character gutter."""
+        return self.config.get("typing_width", 600)
 
     def _target_height(self) -> int:
         """Return the height needed by the currently visible widgets."""
@@ -477,11 +494,21 @@ class TypingOverlay(QWidget):
     def _apply_config(self) -> None:
         font_family: str = self.config.get("font_family", "Consolas")
         font_size: int = self.config.get("font_size", 10)
-        width: int = self.config.get("typing_width", 600)
-        height: int = self.config.get("typing_height", 90)
         self.ui.label_text.setFont(QFont(font_family, font_size))
         self._apply_text_style()
-        self.setFixedSize(width, height)
+        self._resize_to_fit()
+
+    def _character_width(self, height: int) -> int:
+        """Width the character occupies on the overlay's left edge."""
+        character = getattr(self, "character", None)
+        if character is None:
+            return 0
+        return character.gutter_width(height)
+
+    def _set_gutter(self, width: int) -> None:
+        """Reserve the overlay's left edge for the character."""
+        self._gutter = width
+        self.ui.verticalLayout.setContentsMargins(width, 0, 0, 0)
 
     def _apply_text_style(self) -> None:
         """Apply the border and alignment settings to the text label."""
@@ -567,13 +594,40 @@ class TypingOverlay(QWidget):
         self._show_aligned()
 
     def _show_aligned(self) -> None:
-        """Show the overlay so its left edge touches the character window."""
+        """Show the overlay with the character re-aligned on its left edge."""
         character = getattr(self, "character", None)
         if character is not None:
-            self.move(character.overlay_position(self.size()))
+            character.align_to(self.geometry())
         self.show()
         self.activateWindow()
         self.setFocus()
+        if character is not None:
+            character.raise_()
+
+    def _show_character_menu(self, global_pos: QPoint) -> None:
+        """Show the character's context menu at the click position."""
+        self._build_character_menu().exec(global_pos)
+
+    def _build_character_menu(self) -> QMenu:
+        """Build the context menu shown by a right-click on the character."""
+        menu = QMenu(self)
+        self._add_menu_action(menu, "New Test", self._start_new_test)
+        self._add_menu_action(menu, "Toggle Typing Window", self._toggle_visibility)
+        self._add_menu_action(menu, "Settings", self.settings_requested.emit)
+        menu.addSeparator()
+        self._add_menu_action(menu, "Quit", self.quit_requested.emit)
+        return menu
+
+    def _add_menu_action(self, menu: QMenu, label: str, slot) -> None:
+        """Add a labelled action to a menu and connect it to a slot."""
+        action = QAction(label, menu)
+        action.triggered.connect(slot)
+        menu.addAction(action)
+
+    def _load_problem_stats(self) -> None:
+        """Load the problem characters and n-grams that seed Error Gen."""
+        self._load_problem_chars()
+        self._load_problem_ngrams()
 
     def _load_problem_chars(self) -> None:
         stats: Dict[str, Any] = self.database.get_stats(self.user_email)
