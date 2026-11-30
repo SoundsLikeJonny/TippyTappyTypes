@@ -66,20 +66,26 @@ class TypingEngine:
         Returns:
             Generated text string
         """
+        self.text = self._build_text(word_count, problem_chars, custom_text)
+        self._reset_state()
+        return self.text
+
+    def _build_text(
+        self,
+        word_count: int,
+        problem_chars: Optional[List[str]],
+        custom_text: Optional[str]
+    ) -> str:
+        """Return the text for a new test from the custom, focused or common pool."""
         if custom_text and custom_text.strip():
-            self.text = custom_text.strip()
-            words: List[str] = self.text.split(" ")
-            words = random.choices(words, k=word_count)
-            self.text = " ".join(words)
-        elif problem_chars and len(problem_chars) > 0:
-            words: List[str] = self._generate_focused_text(problem_chars, word_count)
-            self.text = " ".join(words)
-        else:
-            words = random.choices(self.COMMON_WORDS, k=word_count)
-            self.text = " ".join(words)
+            words: List[str] = random.choices(custom_text.strip().split(" "), k=word_count)
+            return " ".join(words)
+        if problem_chars:
+            return " ".join(self._generate_focused_text(problem_chars, word_count))
+        return " ".join(random.choices(self.COMMON_WORDS, k=word_count))
 
-        # self.text = random.choices(self.text.split(), k=word_count)
-
+    def _reset_state(self) -> None:
+        """Clear the per-test counters and timers."""
         self.position = 0
         self.mistakes = {}
         self.error_positions = []
@@ -89,7 +95,6 @@ class TypingEngine:
         self.error_count = 0
         self.ngram_errors = {}
         self.ngram_total = {}
-        return self.text
     
     def _generate_focused_text(
         self,
@@ -114,13 +119,20 @@ class TypingEngine:
         if len(focused_words) < word_count // 2:
             focused_words = self.COMMON_WORDS
         
+        return self._pick_focused_words(focused_words, word_count)
+
+    def _pick_focused_words(
+        self,
+        focused_words: List[str],
+        word_count: int
+    ) -> List[str]:
+        """Pick words, favouring the focused pool every third slot."""
         words: List[str] = []
         for i in range(word_count):
             if i % 3 == 0 and focused_words:
                 words.append(random.choice(focused_words))
             else:
                 words.append(random.choice(self.COMMON_WORDS))
-        
         return words
 
     # ------------------------------------------------------------------
@@ -166,11 +178,27 @@ class TypingEngine:
     ) -> str:
         """Generate one made-up word, seeding it with a problem n-gram when possible."""
         max_len: int = random.randint(3, 9)
+        seed: Optional[str] = self._pick_seed(problem_ngrams)
+        word: str = self._grow_word(max_len, seed, problem_letters)
+        return word or "word"
+
+    @staticmethod
+    def _pick_seed(problem_ngrams: Optional[List[str]]) -> Optional[str]:
+        """Choose a problem n-gram to seed the word, preferring 3+ grams."""
         long_grams: List[str] = [g for g in (problem_ngrams or []) if len(g) >= 3]
-        seed: Optional[str] = (
-            random.choice(long_grams) if long_grams
-            else (random.choice(problem_ngrams) if problem_ngrams else None)
-        )
+        if long_grams:
+            return random.choice(long_grams)
+        if problem_ngrams:
+            return random.choice(problem_ngrams)
+        return None
+
+    def _grow_word(
+        self,
+        max_len: int,
+        seed: Optional[str],
+        problem_letters: Optional[List[str]]
+    ) -> str:
+        """Extend a word from the Markov model until it ends or hits max_len."""
         word: str = ""
         context: str = "^"
         seed_used: bool = False
@@ -185,8 +213,6 @@ class TypingEngine:
                 break
             word += nxt
             context = (context + nxt)[-2:]
-        if not word:
-            word = "word"
         return word
 
     def generate_error_gen_words(
@@ -254,35 +280,35 @@ class TypingEngine:
         """
         if self.start_time is None:
             self.start_time = time.time()
-        
         if self.position >= len(self.text):
             return False, True
-        
         expected: str = self.text[self.position]
         is_correct: bool = char == expected
-        
         if not is_correct:
-            self.error_count += 1
-            self.error_positions.append(self.position)
-            if expected not in self.mistakes:
-                self.mistakes[expected] = 0
-            self.mistakes[expected] += 1
-
-        grams: List[str] = self._ngrams_at(self.position)
-        for g in grams:
-            self.ngram_total[g] = self.ngram_total.get(g, 0) + 1
-        if not is_correct:
-            for g in grams:
-                self.ngram_errors[g] = self.ngram_errors.get(g, 0) + 1
-        
+            self._record_error(expected)
+        self._record_ngrams(is_correct)
         self.position += 1
         self.total_chars += 1
-        
         test_complete: bool = self.position >= len(self.text)
         if test_complete:
             self.end_time = time.time()
-        
         return is_correct, test_complete
+
+    def _record_error(self, expected: str) -> None:
+        """Count a wrong keystroke against the expected character."""
+        self.error_count += 1
+        self.error_positions.append(self.position)
+        self.mistakes[expected] = self.mistakes.get(expected, 0) + 1
+
+    def _record_ngrams(self, is_correct: bool) -> None:
+        """Count the n-grams at the current position, and their errors."""
+        grams: List[str] = self._ngrams_at(self.position)
+        for g in grams:
+            self.ngram_total[g] = self.ngram_total.get(g, 0) + 1
+        if is_correct:
+            return
+        for g in grams:
+            self.ngram_errors[g] = self.ngram_errors.get(g, 0) + 1
     
     def backspace(self) -> bool:
         """

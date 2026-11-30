@@ -74,16 +74,16 @@ class GoogleAuth:
         """
         if self.is_logged_in():
             return True
-        
-        if self.refresh_token:
-            if self._refresh_access_token():
-                return True
-        
-        auth_url: str = f"{self.oauth_server}/auth/start"
-        
-        webbrowser.open(auth_url)
-        
-        from PySide6.QtWidgets import QMessageBox, QInputDialog
+        if self.refresh_token and self._refresh_access_token():
+            return True
+        webbrowser.open(f"{self.oauth_server}/auth/start")
+        self._show_login_dialog()
+        return self._check_login_status()
+
+    @staticmethod
+    def _show_login_dialog() -> None:
+        """Tell the user to finish the login in the browser."""
+        from PySide6.QtWidgets import QMessageBox
         msg = QMessageBox()
         msg.setIcon(QMessageBox.Information)
         msg.setWindowTitle("Login in Progress")
@@ -93,8 +93,6 @@ class GoogleAuth:
             "Click OK once you see the success message."
         )
         msg.exec()
-        
-        return self._check_login_status()
     
     def _check_login_status(self) -> bool:
         """
@@ -114,43 +112,51 @@ class GoogleAuth:
         """
         if not self.refresh_token:
             return False
-        
+        data = self._post_refresh()
+        if data is None:
+            return False
+        self.access_token = data.get('access_token')
+        self._save_tokens()
+        self._get_user_info()
+        return True
+
+    def _post_refresh(self) -> Optional[Dict[str, Any]]:
+        """POST the refresh token and return the JSON body, or None on failure."""
         try:
             response = requests.post(
                 f"{self.oauth_server}/auth/refresh",
                 json={'refresh_token': self.refresh_token},
                 timeout=10
             )
-            
             if response.status_code == 200:
-                data: Dict[str, Any] = response.json()
-                self.access_token = data.get('access_token')
-                self._save_tokens()
-                self._get_user_info()
-                return True
+                return response.json()
         except Exception:
             pass
-        
-        return False
+        return None
     
     def _get_user_info(self) -> None:
         """Fetch user email from Google."""
         if not self.access_token:
             return
-        
+        data = self._fetch_user_info()
+        if data is None:
+            return
+        self.user_email = data.get('email')
+        self._save_tokens()
+
+    def _fetch_user_info(self) -> Optional[Dict[str, Any]]:
+        """GET the userinfo endpoint and return the JSON body, or None."""
         try:
             response = requests.get(
                 f"{self.oauth_server}/auth/userinfo",
                 headers={'Authorization': f'Bearer {self.access_token}'},
                 timeout=10
             )
-            
             if response.status_code == 200:
-                data: Dict[str, Any] = response.json()
-                self.user_email = data.get('email')
-                self._save_tokens()
+                return response.json()
         except Exception:
             pass
+        return None
     
     def update_tokens(
         self,

@@ -26,7 +26,13 @@ def main():
     """
 
     path_to_gui = Path().joinpath(os.getcwd(), 'generated')
+    _print_banner(path_to_gui)
+    for file in glob.glob(f"{path_to_gui}\\*.ui"):
+        _compile(file, path_to_gui)
 
+
+def _print_banner(path_to_gui: Path) -> None:
+    """Print the generated-files directory between rules."""
     print(f"""
     #################
     #################
@@ -41,10 +47,12 @@ def main():
     #################
     """)
 
-    for file in glob.glob(f"{path_to_gui}\\*.ui"):
-        py_filename = Path(f'{path_to_gui}{file}').stem
-        py_filepath = Path(f'{path_to_gui}\\{py_filename}.py')
-        os.system(f'pyside6-uic "{file}" -o "{py_filepath}"')
+
+def _compile(file: str, path_to_gui: Path) -> None:
+    """Run pyside6-uic for one .ui file into its .py sibling."""
+    py_filename = Path(f'{path_to_gui}{file}').stem
+    py_filepath = Path(f'{path_to_gui}\\{py_filename}.py')
+    os.system(f'pyside6-uic "{file}" -o "{py_filepath}"')
 
 
 if __name__ == "__main__":

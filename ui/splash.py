@@ -44,19 +44,33 @@ class SplashScreen(QDialog, Ui_splash_screen):
     def __init__(self, *args) -> None:
         super().__init__(*args)
         self.setupUi(self)
+        self._build_splash()
+        self._fill_labels()
+        self._show_and_wait()
+
+    def _build_splash(self) -> None:
+        """Create the QSplashScreen and load its pixmap."""
         self.splash_screen = QSplashScreen()
         splash_path = resource_path(Info.SPLASH_PATH)
         pixmap = QPixmap(splash_path)
         if pixmap.isNull():
             print(f"WARNING: splash image not found or unsupported: {splash_path}")
         self.splash_screen.setPixmap(pixmap.scaledToWidth(200, Qt.SmoothTransformation))
-        self.splash_screen.setWindowFlags(Qt.SplashScreen | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.splash_screen.setWindowFlags(
+            Qt.SplashScreen | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+        )
+
+    def _fill_labels(self) -> None:
+        """Fill the footer and title labels and attach the layout."""
         self.label_footer.setText(f'{Info.COPYRIGHT}\n'
                                   f'{Info.NOTICE}')
         self.label_tool_title.setText(Info.PROJECT_TITLE)
         layout = QVBoxLayout()
         layout.addWidget(self.topLevelWidget())
         self.splash_screen.setLayout(layout)
+
+    def _show_and_wait(self) -> None:
+        """Show the splash for one second, then close both windows."""
         self.splash_screen.show()
         QCoreApplication.processEvents()
         time.sleep(1)

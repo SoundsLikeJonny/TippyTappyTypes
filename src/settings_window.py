@@ -52,34 +52,42 @@ class SettingsWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _load_settings(self) -> None:
-        font_family: str = self.config.get("font_family", "Consolas")
-        font_size: int = self.config.get("font_size", 24)
-        self.ui.fontComboBox.setCurrentFont(font_family)
-        self.ui.spinBox_fontSize.setValue(font_size)
+        self._load_appearance()
+        self._load_tests()
+        self._load_window()
+        self._load_hotkeys()
+        self._load_themes_list()
 
-        bg_opacity: int = self.config.get("bg_opacity", 128)
-        self.ui.slider_bgOpacity.setValue(bg_opacity)
-
-        move_per_word: bool = self.config.get("move_per_word", False)
-        if move_per_word:
+    def _load_appearance(self) -> None:
+        """Load the font, opacity, movement and alignment controls."""
+        self.ui.fontComboBox.setCurrentFont(self.config.get("font_family", "Consolas"))
+        self.ui.spinBox_fontSize.setValue(self.config.get("font_size", 24))
+        self.ui.slider_bgOpacity.setValue(self.config.get("bg_opacity", 128))
+        if self.config.get("move_per_word", False):
             self.ui.radio_movePerWord.setChecked(True)
         else:
             self.ui.radio_movePerChar.setChecked(True)
-
         self.ui.checkBox_pauseOnFocus.setChecked(self.config.get("pause_on_focus", False))
+        if self.config.get("text_align", "center") == "left":
+            self.ui.radio_alignLeft.setChecked(True)
+        else:
+            self.ui.radio_alignCenter.setChecked(True)
 
-        self.typing_tests: list = self.config.get(
+    def _load_tests(self) -> None:
+        """Load the word-pool list and select the active test."""
+        self.typing_tests = self.config.get(
             "typing_tests", [{"name": "Default", "text": ""}]
         )
         self.ui.listWidget_tests.clear()
         for test in self.typing_tests:
             self.ui.listWidget_tests.addItem(test["name"])
-
-        active_test: int = self.config.get("active_test", 0)
+        active_test = self.config.get("active_test", 0)
         if 0 <= active_test < len(self.typing_tests):
             self.ui.listWidget_tests.setCurrentRow(active_test)
             self._load_selected_test()
 
+    def _load_window(self) -> None:
+        """Load the window size, border and personal-best alert controls."""
         self.ui.btn_randomTest.setChecked(self.config.get("use_random", False))
         self.ui.spinBox_width.setValue(self.config.get("typing_width", 1200))
         self.ui.spinBox_height.setValue(self.config.get("typing_height", 120))
@@ -91,49 +99,34 @@ class SettingsWindow(QMainWindow):
             self.config.get("flash_personal_best", True)
         )
 
-        text_align: str = self.config.get("text_align", "center")
-        if text_align == "left":
-            self.ui.radio_alignLeft.setChecked(True)
-        else:
-            self.ui.radio_alignCenter.setChecked(True)
-
-        self.ui.keySeq_cycleOptionLeft.setKeySequence(
-            QKeySequence(self.config.get("hotkey_cycle_mode_left", "Left"))
-        )
-        self.ui.keySeq_cycleOptionRight.setKeySequence(
-            QKeySequence(self.config.get("hotkey_cycle_mode_right", "Right"))
-        )
-        self.ui.keySeq_cycleTestUp.setKeySequence(
-            QKeySequence(self.config.get("hotkey_cycle_option_up", "Up"))
-        )
-        self.ui.keySeq_cycleTestDown.setKeySequence(
-            QKeySequence(self.config.get("hotkey_cycle_option_down", "Down"))
-        )
-        self.ui.keySeq_cycleTestUpKey.setKeySequence(
-            QKeySequence(self.config.get("hotkey_cycle_test_up", "Ctrl+Up"))
-        )
-        self.ui.keySeq_cycleTestDownKey.setKeySequence(
-            QKeySequence(self.config.get("hotkey_cycle_test_down", "Ctrl+Down"))
-        )
-        self.ui.keySeq_toggleStats.setKeySequence(
-            QKeySequence(self.config.get("hotkey_toggle_stats", "`"))
-        )
-        self.ui.keySeq_increaseOpacity.setKeySequence(
-            QKeySequence(self.config.get("hotkey_increase_opacity", "Ctrl+Shift+Up"))
-        )
-        self.ui.keySeq_decreaseOpacity.setKeySequence(
-            QKeySequence(self.config.get("hotkey_decrease_opacity", "Ctrl+Shift+Down"))
-        )
-        self.ui.keySeq_alignLeft.setKeySequence(
-            QKeySequence(self.config.get("hotkey_align_left", "Ctrl+Alt+Left"))
-        )
-        self.ui.keySeq_alignCenter.setKeySequence(
-            QKeySequence(self.config.get("hotkey_align_center", "Ctrl+Alt+Right"))
-        )
-
-        self._load_themes_list()
+    def _load_hotkeys(self) -> None:
+        """Load every rebindable hotkey into its key-sequence widget."""
+        bindings = [
+            (self.ui.keySeq_cycleOptionLeft, "hotkey_cycle_mode_left", "Left"),
+            (self.ui.keySeq_cycleOptionRight, "hotkey_cycle_mode_right", "Right"),
+            (self.ui.keySeq_cycleTestUp, "hotkey_cycle_option_up", "Up"),
+            (self.ui.keySeq_cycleTestDown, "hotkey_cycle_option_down", "Down"),
+            (self.ui.keySeq_cycleTestUpKey, "hotkey_cycle_test_up", "Ctrl+Up"),
+            (self.ui.keySeq_cycleTestDownKey, "hotkey_cycle_test_down", "Ctrl+Down"),
+            (self.ui.keySeq_toggleStats, "hotkey_toggle_stats", "`"),
+            (self.ui.keySeq_increaseOpacity, "hotkey_increase_opacity", "Ctrl+Shift+Up"),
+            (self.ui.keySeq_decreaseOpacity, "hotkey_decrease_opacity", "Ctrl+Shift+Down"),
+            (self.ui.keySeq_alignLeft, "hotkey_align_left", "Ctrl+Alt+Left"),
+            (self.ui.keySeq_alignCenter, "hotkey_align_center", "Ctrl+Alt+Right"),
+        ]
+        for widget, key, default in bindings:
+            widget.setKeySequence(QKeySequence(self.config.get(key, default)))
 
     def _apply_settings(self) -> None:
+        self._save_appearance()
+        self._save_tests()
+        self._save_window()
+        self._save_hotkeys()
+        self.config.save()
+        self.settings_changed.emit()
+
+    def _save_appearance(self) -> None:
+        """Persist the font, opacity, movement and alignment controls."""
         self.config.set("font_family", self.ui.fontComboBox.currentFont().family())
         self.config.set("font_size", self.ui.spinBox_fontSize.value())
         self.config.set("bg_opacity", self.ui.slider_bgOpacity.value())
@@ -141,10 +134,15 @@ class SettingsWindow(QMainWindow):
         self.config.set("pause_on_focus", self.ui.checkBox_pauseOnFocus.isChecked())
         self.config.set("text_align", "left" if self.ui.radio_alignLeft.isChecked() else "center")
 
+    def _save_tests(self) -> None:
+        """Persist the word-pool list and the active test index."""
         if not self.typing_tests:
             self.typing_tests = [{"name": "Default", "text": ""}]
         self.config.set("typing_tests", self.typing_tests)
         self.config.set("active_test", max(0, self.ui.listWidget_tests.currentRow()))
+
+    def _save_window(self) -> None:
+        """Persist the window size, border and personal-best alert controls."""
         self.config.set("use_random", self.ui.btn_randomTest.isChecked())
         self.config.set("typing_width", self.ui.spinBox_width.value())
         self.config.set("typing_height", self.ui.spinBox_height.value())
@@ -154,52 +152,55 @@ class SettingsWindow(QMainWindow):
         self.config.set("flash_personal_best",
                         self.ui.checkBox_flashPersonalBest.isChecked())
 
-        self.config.set("hotkey_cycle_mode_left",
-                        self.ui.keySeq_cycleOptionLeft.keySequence().toString())
-        self.config.set("hotkey_cycle_mode_right",
-                        self.ui.keySeq_cycleOptionRight.keySequence().toString())
-        self.config.set("hotkey_cycle_option_up",
-                        self.ui.keySeq_cycleTestUp.keySequence().toString())
-        self.config.set("hotkey_cycle_option_down",
-                        self.ui.keySeq_cycleTestDown.keySequence().toString())
-        self.config.set("hotkey_cycle_test_up",
-                        self.ui.keySeq_cycleTestUpKey.keySequence().toString())
-        self.config.set("hotkey_cycle_test_down",
-                        self.ui.keySeq_cycleTestDownKey.keySequence().toString())
-        self.config.set("hotkey_toggle_stats",
-                        self.ui.keySeq_toggleStats.keySequence().toString())
-        self.config.set("hotkey_increase_opacity",
-                        self.ui.keySeq_increaseOpacity.keySequence().toString())
-        self.config.set("hotkey_decrease_opacity",
-                        self.ui.keySeq_decreaseOpacity.keySequence().toString())
-        self.config.set("hotkey_align_left",
-                        self.ui.keySeq_alignLeft.keySequence().toString())
-        self.config.set("hotkey_align_center",
-                        self.ui.keySeq_alignCenter.keySequence().toString())
-
-        self.config.save()
-        self.settings_changed.emit()
+    def _save_hotkeys(self) -> None:
+        """Persist every rebindable hotkey from its key-sequence widget."""
+        bindings = [
+            (self.ui.keySeq_cycleOptionLeft, "hotkey_cycle_mode_left"),
+            (self.ui.keySeq_cycleOptionRight, "hotkey_cycle_mode_right"),
+            (self.ui.keySeq_cycleTestUp, "hotkey_cycle_option_up"),
+            (self.ui.keySeq_cycleTestDown, "hotkey_cycle_option_down"),
+            (self.ui.keySeq_cycleTestUpKey, "hotkey_cycle_test_up"),
+            (self.ui.keySeq_cycleTestDownKey, "hotkey_cycle_test_down"),
+            (self.ui.keySeq_toggleStats, "hotkey_toggle_stats"),
+            (self.ui.keySeq_increaseOpacity, "hotkey_increase_opacity"),
+            (self.ui.keySeq_decreaseOpacity, "hotkey_decrease_opacity"),
+            (self.ui.keySeq_alignLeft, "hotkey_align_left"),
+            (self.ui.keySeq_alignCenter, "hotkey_align_center"),
+        ]
+        for widget, key in bindings:
+            self.config.set(key, widget.keySequence().toString())
 
     # ------------------------------------------------------------------
     # Signals
     # ------------------------------------------------------------------
 
     def _connect_signals(self) -> None:
-        self.ui.btn_untypedColor.clicked.connect(
-            lambda: self._choose_color("untyped_color"))
-        self.ui.btn_typedColor.clicked.connect(
-            lambda: self._choose_color("typed_color"))
-        self.ui.btn_errorColor.clicked.connect(
-            lambda: self._choose_color("error_color"))
-        self.ui.btn_windowColor.clicked.connect(
-            lambda: self._choose_color("window_color"))
+        self._connect_color_buttons()
+        self._connect_buttons()
+        self._connect_test_editors()
+        self._connect_theme_buttons()
+        self.ui.tabWidget.currentChanged.connect(self._tab_changed)
 
+    def _connect_color_buttons(self) -> None:
+        """Wire the four colour pickers."""
+        for button, key in [
+            (self.ui.btn_untypedColor, "untyped_color"),
+            (self.ui.btn_typedColor, "typed_color"),
+            (self.ui.btn_errorColor, "error_color"),
+            (self.ui.btn_windowColor, "window_color"),
+        ]:
+            button.clicked.connect(lambda _=False, k=key: self._choose_color(k))
+
+    def _connect_buttons(self) -> None:
+        """Wire the account, apply, close and start-typing buttons."""
         self.ui.btn_login.clicked.connect(self._handle_login)
         self.ui.btn_logout.clicked.connect(self._handle_logout)
         self.ui.btn_apply.clicked.connect(self._apply_settings)
         self.ui.btn_close.clicked.connect(self.hide)
         self.ui.btn_startTyping.clicked.connect(self._start_typing)
 
+    def _connect_test_editors(self) -> None:
+        """Wire the word-pool list and its editors."""
         self.ui.btn_addTest.clicked.connect(self._add_test)
         self.ui.btn_removeTest.clicked.connect(self._remove_test)
         self.ui.listWidget_tests.currentRowChanged.connect(self._load_selected_test)
@@ -208,13 +209,13 @@ class SettingsWindow(QMainWindow):
         self.ui.comboBox_testCategory.currentIndexChanged.connect(self._update_test_category)
         self.ui.comboBox_testCategory.addItem("Error Gen")
 
+    def _connect_theme_buttons(self) -> None:
+        """Wire the theme list and its buttons."""
         self.ui.btn_applyTheme.clicked.connect(self._apply_theme)
         self.ui.btn_saveTheme.clicked.connect(self._save_theme)
         self.ui.btn_updateTheme.clicked.connect(self._update_theme)
         self.ui.btn_deleteTheme.clicked.connect(self._delete_theme)
         self.ui.listWidget_themes.currentRowChanged.connect(self._preview_theme_name)
-
-        self.ui.tabWidget.currentChanged.connect(self._tab_changed)
 
     # ------------------------------------------------------------------
     # Color picking
@@ -270,20 +271,23 @@ class SettingsWindow(QMainWindow):
         if not name:
             QMessageBox.warning(self, "Theme Name", "Please enter a theme name.")
             return
-        new_theme = {
+        custom: list = self.config.get("custom_themes", [])
+        custom.append(self._current_theme(name))
+        self.config.set_custom_themes(custom)
+        self.config.save()
+        self._load_themes_list()
+        built_in_count = len(self.config.get("themes", []))
+        self.ui.listWidget_themes.setCurrentRow(built_in_count + len(custom) - 1)
+
+    def _current_theme(self, name: str) -> dict:
+        """Build a theme dict from the current colour settings."""
+        return {
             "name": name,
             "primary": self.config.get("untyped_color", "#808080"),
             "secondary": self.config.get("typed_color", "#8b047e"),
             "error": self.config.get("error_color", "#FF0000"),
             "window": self.config.get("window_color", "#000000"),
         }
-        custom: list = self.config.get("custom_themes", [])
-        custom.append(new_theme)
-        self.config.set_custom_themes(custom)
-        self.config.save()
-        self._load_themes_list()
-        built_in_count = len(self.config.get("themes", []))
-        self.ui.listWidget_themes.setCurrentRow(built_in_count + len(custom) - 1)
 
     def _update_theme(self) -> None:
         row = self.ui.listWidget_themes.currentRow()
@@ -292,13 +296,7 @@ class SettingsWindow(QMainWindow):
         custom_row = row - built_in_count
         if 0 <= custom_row < len(custom):
             name = self.ui.lineEdit_themeName.text().strip() or custom[custom_row]["name"]
-            custom[custom_row] = {
-                "name": name,
-                "primary": self.config.get("untyped_color", "#808080"),
-                "secondary": self.config.get("typed_color", "#8b047e"),
-                "error": self.config.get("error_color", "#FF0000"),
-                "window": self.config.get("window_color", "#000000"),
-            }
+            custom[custom_row] = self._current_theme(name)
             self.config.set_custom_themes(custom)
             self.config.save()
             self._load_themes_list()
@@ -335,19 +333,20 @@ class SettingsWindow(QMainWindow):
         row = self.ui.listWidget_tests.currentRow()
         if 0 <= row < len(self.typing_tests):
             test = self.typing_tests[row]
-            for w in (self.ui.lineEdit_testName,
-                      self.ui.textEdit_testText,
-                      self.ui.comboBox_testCategory):
-                w.blockSignals(True)
+            self._block_test_signals(True)
             self.ui.lineEdit_testName.setText(test["name"])
             self.ui.textEdit_testText.setPlainText(test.get("text", ""))
             cat = test.get("category", "word_pool")
             idx = 0 if cat == "word_pool" else (2 if cat == "error_gen" else 1)
             self.ui.comboBox_testCategory.setCurrentIndex(idx)
-            for w in (self.ui.lineEdit_testName,
-                      self.ui.textEdit_testText,
-                      self.ui.comboBox_testCategory):
-                w.blockSignals(False)
+            self._block_test_signals(False)
+
+    def _block_test_signals(self, block: bool) -> None:
+        """Block or unblock the test editor widgets while loading a row."""
+        for widget in (self.ui.lineEdit_testName,
+                       self.ui.textEdit_testText,
+                       self.ui.comboBox_testCategory):
+            widget.blockSignals(block)
 
     def _update_test_name(self, name: str) -> None:
         row = self.ui.listWidget_tests.currentRow()
@@ -405,7 +404,16 @@ class SettingsWindow(QMainWindow):
 
     def _update_stats(self) -> None:
         stats = self.database.get_stats(self.auth.user_email)
-        html = f"""
+        html = self._stats_header(stats)
+        html += self._char_rows(stats["problem_chars"])
+        ngram_stats = self.database.get_ngram_stats(self.auth.user_email)
+        html += self._ngram_rows(ngram_stats["problem_ngrams"])
+        self.ui.textBrowser_stats.setHtml(html)
+
+    @staticmethod
+    def _stats_header(stats: dict) -> str:
+        """Return the summary block and the character table header."""
+        return f"""
         <h2>Your Statistics</h2>
         <p><b>Total Tests:</b> {stats['total_tests']}</p>
         <p><b>Average WPM:</b> {stats['avg_wpm']:.1f}</p>
@@ -414,27 +422,33 @@ class SettingsWindow(QMainWindow):
         <table border="1" cellpadding="5">
         <tr><th>Character</th><th>Errors</th><th>Total</th><th>Error Rate</th></tr>
         """
-        for char, errors, total in stats["problem_chars"]:
+
+    @staticmethod
+    def _char_rows(chars: list) -> str:
+        """Return the character table rows and its closing tag."""
+        html = ""
+        for char, errors, total in chars:
             rate = (errors / total * 100) if total > 0 else 0
             html += (f"<tr><td>{char}</td><td>{errors}</td>"
                      f"<td>{total}</td><td>{rate:.1f}%</td></tr>")
-        html += "</table>"
+        return html + "</table>"
 
-        ngram_stats = self.database.get_ngram_stats(self.auth.user_email)
-        html += "<h3>Most Problematic N-grams:</h3>"
-        html += ('<table border="1" cellpadding="5">'
-                 '<tr><th>N-gram</th><th>Errors</th><th>Total</th>'
-                 '<th>Error Rate</th></tr>')
+    @staticmethod
+    def _ngram_rows(ngrams: list) -> str:
+        """Return the n-gram table, sorted by error rate."""
+        html = ("<h3>Most Problematic N-grams:</h3>"
+                '<table border="1" cellpadding="5">'
+                '<tr><th>N-gram</th><th>Errors</th><th>Total</th>'
+                '<th>Error Rate</th></tr>')
         rows = []
-        for ngram, errors, total in ngram_stats["problem_ngrams"]:
+        for ngram, errors, total in ngrams:
             rate = (errors / total * 100) if total > 0 else 0
             rows.append((rate, ngram, errors, total))
         rows.sort(key=lambda r: r[0], reverse=True)
         for rate, ngram, errors, total in rows:
             html += (f"<tr><td>{ngram}</td><td>{errors}</td>"
                      f"<td>{total}</td><td>{rate:.1f}%</td></tr>")
-        html += "</table>"
-        self.ui.textBrowser_stats.setHtml(html)
+        return html + "</table>"
 
     # ------------------------------------------------------------------
     # Misc

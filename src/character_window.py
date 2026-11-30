@@ -58,13 +58,15 @@ class CharacterWindow(QWidget):
 
         self._load_frames()
         self._setup_window()
+        self._setup_idle_timer()
+        self._render()
 
+    def _setup_idle_timer(self) -> None:
+        """Start the timer that drives the idle bob."""
         self._idle_timer = QTimer(self)
         self._idle_timer.setInterval(300)
         self._idle_timer.timeout.connect(self._on_idle_tick)
         self._idle_timer.start()
-
-        self._render()
 
     # ------------------------------------------------------------------
     # Setup
@@ -113,20 +115,27 @@ class CharacterWindow(QWidget):
             return QRect()
         union: Optional[QRect] = None
         for pix in self._frames:
-            img = pix.toImage()
-            w, h = img.width(), img.height()
-            rows = [y for y in range(h)
-                    if any(img.pixelColor(x, y).alpha() > 0 for x in range(w))]
-            cols = [x for x in range(w)
-                    if any(img.pixelColor(x, y).alpha() > 0 for y in range(h))]
-            if not rows or not cols:
+            bounds = self._frame_bounds(pix)
+            if bounds is None:
                 continue
-            bounds = QRect(cols[0], rows[0],
-                           cols[-1] - cols[0] + 1, rows[-1] - rows[0] + 1)
             union = bounds if union is None else union.united(bounds)
         if union is None:
             return self._frames[0].rect()
         return union
+
+    @staticmethod
+    def _frame_bounds(pix: QPixmap) -> Optional[QRect]:
+        """Non-transparent bounds of one frame, or None when it is empty."""
+        img = pix.toImage()
+        w, h = img.width(), img.height()
+        rows = [y for y in range(h)
+                if any(img.pixelColor(x, y).alpha() > 0 for x in range(w))]
+        cols = [x for x in range(w)
+                if any(img.pixelColor(x, y).alpha() > 0 for y in range(h))]
+        if not rows or not cols:
+            return None
+        return QRect(cols[0], rows[0],
+                     cols[-1] - cols[0] + 1, rows[-1] - rows[0] + 1)
 
     def _canvas_size(self) -> QSize:
         """Natural size of the cropped character."""
@@ -173,24 +182,21 @@ class CharacterWindow(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        # Draw the character at CHARACTER_SCALE of the window height, keeping
-        # its aspect ratio, centred horizontally and vertically. The window
-        # width is derived from the same scale in align_to(), so the character
-        # fills it exactly.
+        target = self._draw_rect(pixmap)
+        painter.drawPixmap(target, pixmap, pixmap.rect())
+
+    def _draw_rect(self, pixmap: QPixmap) -> QRect:
+        """Target rect for the character, scaled and centred with the idle bob."""
         target_h = max(1, round(self.height() * CHARACTER_SCALE))
         if pixmap.height() <= 0:
-            return
+            return QRect()
         # Idle bob: nudge the character down a pixel on alternate ticks.
         bob = 1 if (not self._active and self._idle_phase) else 0
         draw_h = max(1, target_h - bob)
         target_w = max(1, round(pixmap.width() * draw_h / pixmap.height()))
         x = (self.width() - target_w) // 2
         y = (self.height() - target_h) // 2 + bob
-        painter.drawPixmap(
-            QRect(x, y, target_w, draw_h),
-            pixmap,
-            pixmap.rect(),
-        )
+        return QRect(x, y, target_w, draw_h)
 
     # ------------------------------------------------------------------
     # Animation

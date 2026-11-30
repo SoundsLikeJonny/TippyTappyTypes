@@ -16,6 +16,9 @@
 
 
 from typing import Optional
+import ctypes
+import os
+import subprocess
 import sys
 from PySide6.QtWidgets import (
     QApplication, QSystemTrayIcon, QMenu
@@ -41,60 +44,50 @@ class TippyTappyTypesApp(QObject):
         super().__init__()
         self.app: QApplication = QApplication(sys.argv)
         self.app.setQuitOnLastWindowClosed(False)
-        
+        self._create_components()
+        self._setup_tray()
+        self._connect_signals()
+        self.app.installEventFilter(self)
+        if self.auth.is_logged_in():
+            self.auth.login()
+        self.splash: SplashScreen = SplashScreen()
+        self.updater.check_async()
+
+    def _create_components(self) -> None:
+        """Build the config, database, auth, settings and updater objects."""
         self.config: Config = Config()
         self.database: Database = Database()
         self.auth: GoogleAuth = GoogleAuth()
-
-        
         self.overlay: Optional[TypingOverlay] = None
         self.settings_window: SettingsWindow = SettingsWindow(
             self.config, self.database, self.auth
         )
         self.updater: Updater = Updater(Info.GITHUB_REPO, Info.VERSION)
 
-        self._setup_tray()
-        self._connect_signals()
-
-        self.app.installEventFilter(self)
-
-        if self.auth.is_logged_in():
-            self.auth.login()
-
-        self.splash: SplashScreen = SplashScreen()
-        self.updater.check_async()
-
-    
     def _setup_tray(self) -> None:
         """Setup system tray icon and menu."""
         self.tray_icon: QSystemTrayIcon = QSystemTrayIcon(self.app)
         self.tray_icon.setIcon(self._create_icon())
-        
-        tray_menu: QMenu = QMenu()
-
-        start_action: QAction = QAction("Start Typing Test", self.app)
-        start_action.triggered.connect(self._show_typing_overlay)
-        tray_menu.addAction(start_action)
-
-        toggle_action: QAction = QAction("Toggle Typing Window", self.app)
-        toggle_action.triggered.connect(self._toggle_typing_overlay)
-        tray_menu.addAction(toggle_action)
-        
-        settings_action: QAction = QAction("Settings", self.app)
-        settings_action.triggered.connect(self._show_settings)
-        tray_menu.addAction(settings_action)
-        
-        tray_menu.addSeparator()
-        
-        quit_action: QAction = QAction("Quit", self.app)
-        quit_action.triggered.connect(self._quit_app)
-        tray_menu.addAction(quit_action)
-        
-        self.tray_icon.setContextMenu(tray_menu)
+        self.tray_icon.setContextMenu(self._build_tray_menu())
         self.tray_icon.activated.connect(self._tray_activated)
         self.tray_icon.show()
-
         self._show_typing_overlay()
+
+    def _build_tray_menu(self) -> QMenu:
+        """Build the tray context menu."""
+        tray_menu: QMenu = QMenu()
+        self._add_action(tray_menu, "Start Typing Test", self._show_typing_overlay)
+        self._add_action(tray_menu, "Toggle Typing Window", self._toggle_typing_overlay)
+        self._add_action(tray_menu, "Settings", self._show_settings)
+        tray_menu.addSeparator()
+        self._add_action(tray_menu, "Quit", self._quit_app)
+        return tray_menu
+
+    def _add_action(self, menu: QMenu, label: str, slot) -> None:
+        """Add a labelled action to a menu and connect it to a slot."""
+        action: QAction = QAction(label, self.app)
+        action.triggered.connect(slot)
+        menu.addAction(action)
     
     def _create_icon(self) -> QIcon:
         """
@@ -273,22 +266,21 @@ def _relaunch_unelevated_if_needed() -> None:
     This is most common after an NSIS install where the installer runs
     elevated and launches the app from the Finish page.
     """
-    import ctypes
-    import subprocess
-    import os
-
-    if not ctypes.windll.shell32.IsUserAnAdmin():
+    if not _should_relaunch_unelevated():
         return
-
     exe_path = sys.executable
+    explorer = os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "explorer.exe")
+    subprocess.Popen([explorer, exe_path])
+    sys.exit(0)
+
+
+def _should_relaunch_unelevated() -> bool:
+    """True when running elevated from a packaged exe."""
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        return False
     # PyInstaller one-dir build: sys.executable is TippyTappyTypes.exe.
     # Dev mode: python.exe — do not relaunch (would recurse via venv python).
-    if os.path.basename(exe_path).lower() == "python.exe":
-        return
-
-    # Spawn unelevated through explorer.exe, then exit the elevated instance.
-    subprocess.Popen([os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "explorer.exe"), exe_path])
-    sys.exit(0)
+    return os.path.basename(sys.executable).lower() != "python.exe"
 
 
 def main() -> None:

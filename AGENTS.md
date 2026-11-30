@@ -87,6 +87,13 @@ that only changes which local stats bucket you see.
     "changelog in a follow-up". If a change is not user-visible (a refactor, a test, a CI tweak, a
     comment), it does not get an entry. The mechanics are in section 8; the rule is that a PR
     without its entry is incomplete and must not be described as ready to merge.
+16. **A function body is at most 15 lines.** Count from the first statement after the docstring to
+    the last statement, inclusive; blank lines and comments inside the body count, the `def` line,
+    the signature and the docstring do not. When a function grows past that, extract a helper
+    named for the step it performs rather than compressing the code or dropping the docstring.
+    This applies to every Python source file, not just `src/`; `src/*.py` was brought into
+    compliance on 2026-11-30 and must stay there. A long `if`/`elif` dispatch chain is the usual
+    offender — split it into one predicate-and-act helper per branch.
 
 ## 3. How it works (high level)
 
@@ -287,7 +294,8 @@ command here.
 Style, in the absence of tooling: 4-space indent, no tabs, type hints on public functions and
 attributes, Google-style docstrings on classes and non-trivial methods, code lines within ~100
 columns (the 111-column GPL header is the only exception), `snake_case` functions and variables,
-`PascalCase` classes, `UPPER_SNAKE` module constants. Match the file you are in.
+`PascalCase` classes, `UPPER_SNAKE` module constants, and function bodies of at most 15 lines
+(hard rule 16). Match the file you are in.
 
 ## 5. Build, install and verification
 
