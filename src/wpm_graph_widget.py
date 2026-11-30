@@ -90,11 +90,15 @@ class WpmGraphWidget(QWidget):
         if plot.width() <= 0:
             return 0
         times = [s[0] for s in self._samples]
-        t_min, t_max = 0.0, times[-1]
-        if t_max - t_min < 0.001:
+        t_max = times[-1]
+        if t_max < 0.001:
             return 0
         frac = (x - plot.left()) / plot.width()
-        t = t_min + frac * (t_max - t_min)
+        return self._nearest_index(times, frac * t_max)
+
+    @staticmethod
+    def _nearest_index(times, t: float) -> int:
+        """Return the index of the time closest to t."""
         best = 0
         best_dist = abs(times[0] - t)
         for i, tv in enumerate(times):
@@ -119,50 +123,53 @@ class WpmGraphWidget(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
         rect = self.rect()
         if rect.width() < 20 or rect.height() < 20:
             return
-
-        margin_left = 34
-        margin_right = 8
-        margin_top = 8
-        margin_bottom = 16
-        plot = rect.adjusted(margin_left, margin_top, -margin_right, -margin_bottom)
-
+        plot = self._plot_rect()
         if not self._samples:
-            painter.setPen(QPen(self._text_color, 1))
-            painter.drawText(rect, Qt.AlignCenter, "No WPM data")
+            self._draw_empty(painter, rect)
             return
+        self._draw_chart(painter, plot)
 
+    def _draw_empty(self, painter: QPainter, rect) -> None:
+        """Draw the placeholder shown before any samples exist."""
+        painter.setPen(QPen(self._text_color, 1))
+        painter.drawText(rect, Qt.AlignCenter, "No WPM data")
+
+    def _draw_chart(self, painter: QPainter, plot) -> None:
+        """Draw grid, axes, line, points and hover readout."""
         times = [s[0] for s in self._samples]
         wpm = [s[1] for s in self._samples]
+        t_min, t_max, w_min, w_max = self._scales(times, wpm)
+        to_x = lambda t: plot.left() + (t - t_min) / (t_max - t_min) * plot.width()
+        to_y = lambda w: plot.bottom() - (w - w_min) / (w_max - w_min) * plot.height()
+        font = self._axis_font()
+        self._draw_grid(painter, plot, w_min, w_max, font)
+        self._draw_axis_labels(painter, plot, t_min, t_max)
+        self._draw_line(painter, plot, [0.0] + times, [wpm[0]] + wpm, to_x, to_y)
+        self._draw_points(painter, to_x, to_y)
+        self._draw_hover(painter, plot, font, times, wpm, to_x, to_y)
 
-        # Prepend a synthetic point at 0 seconds holding the first sample's
-        # value, so the line begins at the 0-second mark at its actual
-        # starting WPM (a flat lead-in) rather than at 0 WPM.
-        disp_times = [0.0] + times
-        disp_wpm = [wpm[0]] + wpm
-
-        # Show the full test duration: the X axis starts at 0 seconds rather
-        # than at the first sample's time.
+    @staticmethod
+    def _scales(times, wpm):
+        """Return padded (t_min, t_max, w_min, w_max) axis bounds."""
         t_min, t_max = 0.0, times[-1]
         w_min, w_max = min(wpm), max(wpm)
         if t_max - t_min < 0.001:
             t_max = t_min + 1.0
         if w_max - w_min < 0.001:
             w_max = w_min + 1.0
-        w_max = max(w_max, 1.0)
+        return t_min, t_max, w_min, max(w_max, 1.0)
 
-        def to_x(t: float) -> float:
-            return plot.left() + (t - t_min) / (t_max - t_min) * plot.width()
-
-        def to_y(w: float) -> float:
-            return plot.bottom() - (w - w_min) / (w_max - w_min) * plot.height()
-
-        # Grid + axis labels
+    def _axis_font(self) -> QFont:
+        """Return the smaller font used for axis labels."""
         font = QFont(self.font())
         font.setPointSizeF(max(6.0, font.pointSizeF() - 2))
+        return font
+
+    def _draw_grid(self, painter, plot, w_min, w_max, font) -> None:
+        """Draw the horizontal grid lines and their WPM labels."""
         painter.setFont(font)
         painter.setPen(QPen(self._grid_color, 1, Qt.PenStyle.DotLine))
         for i in range(5):
@@ -171,89 +178,63 @@ class WpmGraphWidget(QWidget):
             painter.drawLine(QPointF(plot.left(), gy), QPointF(plot.right(), gy))
             w_val = w_max - frac * (w_max - w_min)
             painter.setPen(QPen(self._text_color, 1))
-            painter.drawText(
-                QPointF(plot.left() - 4, gy + 3),
-                f"{w_val:.0f}",
-            )
+            painter.drawText(QPointF(plot.left() - 4, gy + 3), f"{w_val:.0f}")
             painter.setPen(QPen(self._grid_color, 1, Qt.PenStyle.DotLine))
 
-        # X axis labels (start / end time)
+    def _draw_axis_labels(self, painter, plot, t_min, t_max) -> None:
+        """Draw the start and end time labels and the plot border."""
         painter.setPen(QPen(self._text_color, 1))
-        painter.drawText(
-            QPointF(plot.left(), plot.bottom() + 12),
-            f"{t_min:.0f}s",
-        )
-        painter.drawText(
-            QPointF(plot.right() - 20, plot.bottom() + 12),
-            f"{t_max:.0f}s",
-        )
-
-        # Plot border
+        painter.drawText(QPointF(plot.left(), plot.bottom() + 12), f"{t_min:.0f}s")
+        painter.drawText(QPointF(plot.right() - 20, plot.bottom() + 12), f"{t_max:.0f}s")
         painter.setPen(QPen(self._grid_color, 1))
         painter.drawRect(plot)
 
-        # WPM line + fill (primary color), starting from the origin.
-        if len(self._samples) >= 1:
-            path = QPainterPath()
-            path.moveTo(to_x(disp_times[0]), to_y(disp_wpm[0]))
-            for t, w in zip(disp_times[1:], disp_wpm[1:]):
-                path.lineTo(to_x(t), to_y(w))
+    def _draw_line(self, painter, plot, disp_times, disp_wpm, to_x, to_y) -> None:
+        """Draw the filled WPM line starting from the origin."""
+        path = QPainterPath()
+        path.moveTo(to_x(disp_times[0]), to_y(disp_wpm[0]))
+        for t, w in zip(disp_times[1:], disp_wpm[1:]):
+            path.lineTo(to_x(t), to_y(w))
+        fill = QPainterPath(path)
+        fill.lineTo(to_x(disp_times[-1]), plot.bottom())
+        fill.lineTo(to_x(disp_times[0]), plot.bottom())
+        fill.closeSubpath()
+        fill_color = QColor(self._primary)
+        fill_color.setAlpha(50)
+        painter.fillPath(fill, fill_color)
+        painter.setPen(QPen(self._primary, 2))
+        painter.drawPath(path)
 
-            fill = QPainterPath(path)
-            fill.lineTo(to_x(disp_times[-1]), plot.bottom())
-            fill.lineTo(to_x(disp_times[0]), plot.bottom())
-            fill.closeSubpath()
-            fill_color = QColor(self._primary)
-            fill_color.setAlpha(50)
-            painter.fillPath(fill, fill_color)
-
-            painter.setPen(QPen(self._primary, 2))
-            painter.drawPath(path)
-
-        # Points (primary color)
+    def _draw_points(self, painter, to_x, to_y) -> None:
+        """Draw a dot at every sample."""
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(self._primary)
         for t, w in self._samples:
             painter.drawEllipse(QPointF(to_x(t), to_y(w)), 2.0, 2.0)
 
-        # Hover indicator: vertical guide + WPM readout at the sample nearest
-        # the mouse's X position.
-        if self._hover_index >= 0 and self._hover_index < len(self._samples):
-            hx = to_x(times[self._hover_index])
-            hy = to_y(wpm[self._hover_index])
+    def _draw_hover(self, painter, plot, font, times, wpm, to_x, to_y) -> None:
+        """Draw the hover guide, highlighted point and WPM readout."""
+        if not 0 <= self._hover_index < len(self._samples):
+            return
+        hx = to_x(times[self._hover_index])
+        hy = to_y(wpm[self._hover_index])
+        painter.setPen(QPen(self._text_color, 1, Qt.PenStyle.DashLine))
+        painter.drawLine(QPointF(hx, plot.top()), QPointF(hx, plot.bottom()))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._primary)
+        painter.drawEllipse(QPointF(hx, hy), 3.5, 3.5)
+        self._draw_readout(painter, plot, font, wpm[self._hover_index])
 
-            painter.setPen(QPen(self._text_color, 1, Qt.PenStyle.DashLine))
-            painter.drawLine(
-                QPointF(hx, plot.top()), QPointF(hx, plot.bottom())
-            )
-
-            # Highlight the hovered point.
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(self._primary)
-            painter.drawEllipse(QPointF(hx, hy), 3.5, 3.5)
-
-            # Readout text, drawn inside the plot area so it is never clipped
-            # by the widget's top edge. The background uses the theme's window
-            # color.
-            wpm_label = f"WPM: {wpm[self._hover_index]:.0f}"
-            painter.setFont(font)
-            fm = painter.fontMetrics()
-            text_w = fm.horizontalAdvance(wpm_label)
-            text_h = fm.height()
-            box = QRectF(
-                plot.left() + 2,
-                plot.top() + 2,
-                text_w + 12,
-                text_h + 4,
-            )
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(self._window_color)
-            painter.drawRoundedRect(box, 3, 3)
-
-            text_rect = box.adjusted(4, 2, -4, -2)
-            painter.setPen(QPen(self._primary, 1))
-            painter.drawText(
-                text_rect,
-                Qt.AlignLeft | Qt.AlignVCenter,
-                wpm_label,
-            )
+    def _draw_readout(self, painter, plot, font, wpm_value) -> None:
+        """Draw the WPM readout box inside the plot area."""
+        label = f"WPM: {wpm_value:.0f}"
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        box = QRectF(plot.left() + 2, plot.top() + 2,
+                     fm.horizontalAdvance(label) + 12, fm.height() + 4)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._window_color)
+        painter.drawRoundedRect(box, 3, 3)
+        painter.setPen(QPen(self._primary, 1))
+        painter.drawText(box.adjusted(4, 2, -4, -2),
+                         Qt.AlignLeft | Qt.AlignVCenter, label)

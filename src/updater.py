@@ -19,6 +19,7 @@ import threading
 import urllib.request
 import json
 import os
+import re
 import subprocess
 import tempfile
 
@@ -50,47 +51,47 @@ class Updater(QObject):
 
     def _check(self) -> None:
         try:
-            # Use /releases endpoint so we see pre-releases too, then pick the
-            # best candidate depending on whether the running version is a pre-release.
-            url = f"https://api.github.com/repos/{self.repo}/releases"
-            req = urllib.request.Request(url)
-            req.add_header("User-Agent", "TippyTappyTypes-Updater")
-            req.add_header("Accept", "application/vnd.github+json")
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                releases = json.loads(resp.read().decode())
-
+            releases = self._fetch_releases()
             if not releases:
                 return
-
-            current_is_pre = self._is_prerelease(self.current_version)
-
-            best = None
-            for rel in releases:
-                tag: str = rel.get("tag_name", "").lstrip("v")
-                if not tag:
-                    continue
-                is_pre: bool = rel.get("prerelease", False) or self._is_prerelease(tag)
-                # Stable users only see stable releases.
-                # Beta users see both stable and pre-releases.
-                if is_pre and not current_is_pre:
-                    continue
-                if self._is_newer(tag, self.current_version):
-                    best = (tag, rel)
-                    break  # releases are newest-first
-
+            best = self._pick_release(releases, self._is_prerelease(self.current_version))
             if best is None:
                 return
-
             latest_tag, release_data = best
-            download_url: Optional[str] = None
-            for asset in release_data.get("assets", []):
-                if asset.get("name", "").lower().endswith(".exe"):
-                    download_url = asset["browser_download_url"]
-                    break
-
-            self.update_available.emit(latest_tag, download_url or "")
+            self.update_available.emit(latest_tag, self._download_url(release_data))
         except Exception:
             pass
+
+    def _fetch_releases(self) -> list:
+        """Fetch the release list, newest first, from the GitHub API."""
+        url = f"https://api.github.com/repos/{self.repo}/releases"
+        req = urllib.request.Request(url)
+        req.add_header("User-Agent", "TippyTappyTypes-Updater")
+        req.add_header("Accept", "application/vnd.github+json")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode())
+
+    def _pick_release(self, releases: list, current_is_pre: bool):
+        """Return (tag, release) for the newest acceptable release, or None."""
+        for rel in releases:
+            tag: str = rel.get("tag_name", "").lstrip("v")
+            if not tag:
+                continue
+            is_pre: bool = rel.get("prerelease", False) or self._is_prerelease(tag)
+            # Stable users only see stable releases; beta users see both.
+            if is_pre and not current_is_pre:
+                continue
+            if self._is_newer(tag, self.current_version):
+                return tag, rel
+        return None
+
+    @staticmethod
+    def _download_url(release_data: dict) -> str:
+        """Return the first .exe asset URL in a release, or an empty string."""
+        for asset in release_data.get("assets", []):
+            if asset.get("name", "").lower().endswith(".exe"):
+                return asset["browser_download_url"]
+        return ""
 
     # ------------------------------------------------------------------
     # Download + install (background thread)
@@ -154,23 +155,12 @@ class Updater(QObject):
         Handles:  1.0.0  1.0.0b1  1.0.0-beta.1  1.0.0-rc.2  1.0.0.post1
         Uses packaging.version if available, otherwise a simple fallback.
         """
-        # Normalise semver pre-release separators to PEP 440 style:
-        # 1.0.0-beta.1  ->  1.0.0b1
-        # 1.0.0-rc.2    ->  1.0.0rc2
-        # 1.0.0-alpha.3 ->  1.0.0a3
-        import re
-        v = v.strip()
-        v = re.sub(r"-beta\.?(\d*)", lambda m: f"b{m.group(1) or '0'}", v)
-        v = re.sub(r"-alpha\.?(\d*)", lambda m: f"a{m.group(1) or '0'}", v)
-        v = re.sub(r"-rc\.?(\d*)", lambda m: f"rc{m.group(1) or '0'}", v)
-        v = v.lstrip("v")
-
+        v = Updater._normalise_version(v)
         try:
             from packaging.version import Version
             return Version(v)
         except Exception:
             pass
-
         # Fallback: strip non-numeric suffix and compare numerically
         nums = re.match(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", v)
         if nums:
@@ -178,8 +168,16 @@ class Updater(QObject):
         return (0,)
 
     @staticmethod
+    def _normalise_version(v: str) -> str:
+        """Convert semver pre-release separators to PEP 440 style."""
+        v = v.strip()
+        v = re.sub(r"-beta\.?(\d*)", lambda m: f"b{m.group(1) or '0'}", v)
+        v = re.sub(r"-alpha\.?(\d*)", lambda m: f"a{m.group(1) or '0'}", v)
+        v = re.sub(r"-rc\.?(\d*)", lambda m: f"rc{m.group(1) or '0'}", v)
+        return v.lstrip("v")
+
+    @staticmethod
     def _is_prerelease(v: str) -> bool:
-        import re
         v = v.lstrip("v").lower()
         try:
             from packaging.version import Version

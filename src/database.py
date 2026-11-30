@@ -30,6 +30,53 @@ def _user_data_dir() -> str:
     return os.path.join(base, "TippyTappyTypes")
 
 
+_SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS tests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_email TEXT,
+        timestamp TEXT,
+        wpm REAL,
+        accuracy REAL,
+        mistakes TEXT,
+        duration REAL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS character_stats (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_email TEXT,
+        character TEXT,
+        errors INTEGER,
+        total_typed INTEGER
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ngram_stats (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_email TEXT,
+        ngram TEXT,
+        errors INTEGER,
+        total_typed INTEGER
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS personal_bests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_email TEXT,
+        pr_key TEXT,
+        wpm REAL,
+        accuracy REAL,
+        timestamp TEXT
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_personal_bests_key
+    ON personal_bests (user_email, pr_key)
+    """,
+)
+
+
 class Database:
     """Manages SQLite database for user progress and statistics.
 
@@ -69,52 +116,12 @@ class Database:
     def _init_db(self) -> None:
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         conn = self._open_conn()
-        cursor = conn.cursor()
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS tests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_email TEXT,
-                timestamp TEXT,
-                wpm REAL,
-                accuracy REAL,
-                mistakes TEXT,
-                duration REAL
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS character_stats (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_email TEXT,
-                character TEXT,
-                errors INTEGER,
-                total_typed INTEGER
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS ngram_stats (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_email TEXT,
-                ngram TEXT,
-                errors INTEGER,
-                total_typed INTEGER
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS personal_bests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_email TEXT,
-                pr_key TEXT,
-                wpm REAL,
-                accuracy REAL,
-                timestamp TEXT
-            )
-        """)
-        cursor.execute("""
-            CREATE INDEX IF NOT EXISTS idx_personal_bests_key
-            ON personal_bests (user_email, pr_key)
-        """)
-        conn.commit()
-        conn.close()
+        try:
+            for statement in _SCHEMA:
+                conn.execute(statement)
+            conn.commit()
+        finally:
+            conn.close()
 
     # ------------------------------------------------------------------
     # Background writer
@@ -136,18 +143,21 @@ class Database:
                 break
             op, args = item
             try:
-                if op == "save_test":
-                    self._do_save_test(conn, *args)
-                elif op == "update_char_stats":
-                    self._do_update_char_stats(conn, *args)
-                elif op == "update_ngram_stats":
-                    self._do_update_ngram_stats(conn, *args)
-                elif op == "save_personal_best":
-                    self._do_save_personal_best(conn, *args)
+                self._dispatch(conn, op, args)
             except Exception:
                 pass  # never crash the writer thread
             finally:
                 self._write_queue.task_done()
+
+    def _dispatch(self, conn: sqlite3.Connection, op: str, args: tuple) -> None:
+        """Run one queued write operation on the writer thread's connection."""
+        handlers = {
+            "save_test": self._do_save_test,
+            "update_char_stats": self._do_update_char_stats,
+            "update_ngram_stats": self._do_update_ngram_stats,
+            "save_personal_best": self._do_save_personal_best,
+        }
+        handlers[op](conn, *args)
 
     def _do_save_test(
         self,
@@ -178,18 +188,23 @@ class Database:
                WHERE user_email IS ? AND character = ?""",
             (user_email, char),
         ).fetchone()
+        self._upsert_char_stat(conn, row, user_email, char, is_error)
+        conn.commit()
+
+    @staticmethod
+    def _upsert_char_stat(conn, row, user_email, char, is_error) -> None:
+        """Update an existing character row, or insert a new one."""
         if row:
             conn.execute(
                 """UPDATE character_stats SET errors = ?, total_typed = ? WHERE id = ?""",
                 (row[1] + (1 if is_error else 0), row[2] + 1, row[0]),
             )
-        else:
-            conn.execute(
-                """INSERT INTO character_stats (user_email, character, errors, total_typed)
-                   VALUES (?, ?, ?, ?)""",
-                (user_email, char, 1 if is_error else 0, 1),
-            )
-        conn.commit()
+            return
+        conn.execute(
+            """INSERT INTO character_stats (user_email, character, errors, total_typed)
+               VALUES (?, ?, ?, ?)""",
+            (user_email, char, 1 if is_error else 0, 1),
+        )
 
     def _do_update_ngram_stats(
         self,
@@ -200,23 +215,27 @@ class Database:
     ) -> None:
         for ngram, total in ngram_total.items():
             errors = ngram_errors.get(ngram, 0)
-            row = conn.execute(
-                """SELECT id, errors, total_typed FROM ngram_stats
-                   WHERE user_email IS ? AND ngram = ?""",
-                (user_email, ngram),
-            ).fetchone()
-            if row:
-                conn.execute(
-                    """UPDATE ngram_stats SET errors = ?, total_typed = ? WHERE id = ?""",
-                    (row[1] + errors, row[2] + total, row[0]),
-                )
-            else:
-                conn.execute(
-                    """INSERT INTO ngram_stats (user_email, ngram, errors, total_typed)
-                       VALUES (?, ?, ?, ?)""",
-                    (user_email, ngram, errors, total),
-                )
+            self._upsert_ngram_stat(conn, user_email, ngram, errors, total)
         conn.commit()
+
+    @staticmethod
+    def _upsert_ngram_stat(conn, user_email, ngram, errors, total) -> None:
+        """Update an existing n-gram row, or insert a new one."""
+        row = conn.execute(
+            "SELECT id, errors, total_typed FROM ngram_stats "
+            "WHERE user_email IS ? AND ngram = ?", (user_email, ngram)
+        ).fetchone()
+        if row:
+            conn.execute(
+                """UPDATE ngram_stats SET errors = ?, total_typed = ? WHERE id = ?""",
+                (row[1] + errors, row[2] + total, row[0]),
+            )
+            return
+        conn.execute(
+            """INSERT INTO ngram_stats (user_email, ngram, errors, total_typed)
+               VALUES (?, ?, ?, ?)""",
+            (user_email, ngram, errors, total),
+        )
 
     def _do_save_personal_best(
         self,
@@ -231,6 +250,12 @@ class Database:
                WHERE user_email IS ? AND pr_key = ?""",
             (user_email, pr_key),
         ).fetchone()
+        self._upsert_personal_best(conn, row, user_email, pr_key, wpm, accuracy)
+        conn.commit()
+
+    @staticmethod
+    def _upsert_personal_best(conn, row, user_email, pr_key, wpm, accuracy) -> None:
+        """Update a stored best when beaten, or insert the first one."""
         if row:
             if wpm > row[1]:
                 conn.execute(
@@ -238,13 +263,12 @@ class Database:
                        WHERE id = ?""",
                     (wpm, accuracy, datetime.now().isoformat(), row[0]),
                 )
-        else:
-            conn.execute(
-                """INSERT INTO personal_bests (user_email, pr_key, wpm, accuracy, timestamp)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (user_email, pr_key, wpm, accuracy, datetime.now().isoformat()),
-            )
-        conn.commit()
+            return
+        conn.execute(
+            """INSERT INTO personal_bests (user_email, pr_key, wpm, accuracy, timestamp)
+               VALUES (?, ?, ?, ?, ?)""",
+            (user_email, pr_key, wpm, accuracy, datetime.now().isoformat()),
+        )
 
     # ------------------------------------------------------------------
     # Public write API  (UI thread — non-blocking)
@@ -296,27 +320,9 @@ class Database:
     def get_stats(self, user_email: Optional[str]) -> Dict[str, Any]:
         conn = self._open_conn()
         try:
-            if user_email is None:
-                row = conn.execute(
-                    "SELECT AVG(wpm), AVG(accuracy), COUNT(*) FROM tests WHERE user_email IS NULL"
-                ).fetchone()
-                chars = conn.execute(
-                    """SELECT character, errors, total_typed FROM character_stats
-                       WHERE user_email IS NULL ORDER BY errors DESC LIMIT 10"""
-                ).fetchall()
-            else:
-                row = conn.execute(
-                    "SELECT AVG(wpm), AVG(accuracy), COUNT(*) FROM tests WHERE user_email = ?",
-                    (user_email,),
-                ).fetchone()
-                chars = conn.execute(
-                    """SELECT character, errors, total_typed FROM character_stats
-                       WHERE user_email = ? ORDER BY errors DESC LIMIT 10""",
-                    (user_email,),
-                ).fetchall()
+            row, chars = self._query_stats(conn, user_email)
         finally:
             conn.close()
-
         return {
             "avg_wpm": row[0] or 0.0,
             "avg_accuracy": row[1] or 0.0,
@@ -324,24 +330,44 @@ class Database:
             "problem_chars": chars,
         }
 
+    @staticmethod
+    def _query_stats(conn, user_email):
+        """Return the aggregate test row and the top problem characters."""
+        if user_email is None:
+            where, params = "user_email IS NULL", ()
+        else:
+            where, params = "user_email = ?", (user_email,)
+        row = conn.execute(
+            f"SELECT AVG(wpm), AVG(accuracy), COUNT(*) FROM tests WHERE {where}",
+            params,
+        ).fetchone()
+        chars = conn.execute(
+            f"""SELECT character, errors, total_typed FROM character_stats
+                WHERE {where} ORDER BY errors DESC LIMIT 10""",
+            params,
+        ).fetchall()
+        return row, chars
+
     def get_ngram_stats(self, user_email: Optional[str]) -> Dict[str, Any]:
         conn = self._open_conn()
         try:
-            if user_email is None:
-                ngrams = conn.execute(
-                    """SELECT ngram, errors, total_typed FROM ngram_stats
-                       WHERE user_email IS NULL ORDER BY errors DESC LIMIT 30"""
-                ).fetchall()
-            else:
-                ngrams = conn.execute(
-                    """SELECT ngram, errors, total_typed FROM ngram_stats
-                       WHERE user_email = ? ORDER BY errors DESC LIMIT 30""",
-                    (user_email,),
-                ).fetchall()
+            ngrams = self._query_ngrams(conn, user_email)
         finally:
             conn.close()
-
         return {"problem_ngrams": ngrams}
+
+    @staticmethod
+    def _query_ngrams(conn, user_email):
+        """Return the user's top problem n-grams."""
+        if user_email is None:
+            where, params = "user_email IS NULL", ()
+        else:
+            where, params = "user_email = ?", (user_email,)
+        return conn.execute(
+            f"""SELECT ngram, errors, total_typed FROM ngram_stats
+                WHERE {where} ORDER BY errors DESC LIMIT 30""",
+            params,
+        ).fetchall()
 
     def get_personal_bests(self, user_email: Optional[str]) -> Dict[str, float]:
         """Return every stored personal best for the user, keyed by pr_key."""
